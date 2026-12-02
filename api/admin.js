@@ -120,7 +120,7 @@ export async function handle(body, rd = redis, odooFactory = liveOdoo) {
         const o = JSON.parse(raw);
         const ur = await rd(["GET", `user:${o.phone}`]);
         const u = ur ? JSON.parse(ur) : {};
-        orders.push({ id: o.id, phone: o.phone, lab: u.lab || "", partnerId: u.partnerId || null, ref: o.ref, created: o.created, status: o.status, odooName: o.odooName || null, note: o.note, lines: o.items.map((i) => ({ name: i.name, code: i.code, qty: i.qty })) });
+        orders.push({ id: o.id, phone: o.phone, lab: u.lab || "", partnerId: u.partnerId || null, ref: o.ref, created: o.created, status: o.status, odooName: o.odooName || null, note: o.note, lines: [...o.items.map((i) => ({ name: i.name, code: i.code, qty: i.qty })), ...(o.specials || []).map((i) => ({ name: i.text, qty: i.qty, special: true }))] });
       }
       orders.sort((a, b) => String(b.created).localeCompare(String(a.created)));
       return [200, { orders }];
@@ -136,12 +136,26 @@ export async function handle(body, rd = redis, odooFactory = liveOdoo) {
       const ur = await rd(["GET", `user:${phone}`]);
       const u = ur ? JSON.parse(ur) : null;
       if (!u || !u.partnerId) return [400, { error: "link_partner_first" }];
-      const note = `Lab: ${u.lab} / ${u.name} / +${phone}${o.note ? "\n" + o.note : ""}`;
+      if (!o.items.length) return [400, { error: "special_only" }];
+      const sp = (o.specials || []).map((x) => `- ${x.text} x ${x.qty}`).join("\n");
+      const note = `Lab: ${u.lab} / ${u.name} / +${phone}${o.note ? "\n" + o.note : ""}${sp ? "\nSPECIAL REQUESTS (not in catalog, check supply):\n" + sp : ""}`;
       const d = await odooFactory().createDraft({ partnerId: u.partnerId, ref: o.ref, note, items: o.items });
       Object.assign(o, { status: "accepted", odooId: d.id, odooName: d.name, discounted: !!d.discounted, acceptedAt: new Date().toISOString() });
       await rd(["SET", `order:${phone}:${id}`, JSON.stringify(o)]);
       await rd(["SREM", "orders:open", `${phone}:${id}`]);
       return [200, { odooName: d.name, discounted: !!d.discounted, before: d.before, after: d.after }];
+    }
+    case "mark_handled": {
+      const phone = s(body.phone, 20).replace(/\D/g, "");
+      const id = Number(body.id);
+      const raw = await rd(["GET", `order:${phone}:${id}`]);
+      if (!raw) return [404, { error: "no_order" }];
+      const o = JSON.parse(raw);
+      if (o.status !== "received") return [409, { error: "not_open" }];
+      o.status = "handled";
+      await rd(["SET", `order:${phone}:${id}`, JSON.stringify(o)]);
+      await rd(["SREM", "orders:open", `${phone}:${id}`]);
+      return [200, { status: "handled" }];
     }
     case "decline_order": {
       const phone = s(body.phone, 20).replace(/\D/g, "");

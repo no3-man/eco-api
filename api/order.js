@@ -14,10 +14,12 @@ export async function handleCreate(body, user, deps = {}) {
   const rd = deps.redis || redis;
   const raw = Array.isArray(body.lines) ? body.lines.slice(0, 60) : [];
   const items = raw.map((l) => ({ templateId: Number(l.id), name: String(l.name || "").slice(0, 120), code: String(l.code || "").slice(0, 30), qty: Math.max(1, Math.min(9999, Math.round(Number(l.qty)) || 1)) })).filter((l) => Number.isInteger(l.templateId) && l.templateId > 0);
-  if (!items.length) return [400, { error: "empty_order" }];
+  // Special requests: free-text items not found in the catalog. Never sent to Odoo as products.
+  const specials = (Array.isArray(body.specials) ? body.specials : []).slice(0, 20).map((x) => ({ text: String(x.text || "").replace(/\s+/g, " ").trim().slice(0, 120), qty: Math.max(1, Math.min(9999, Math.round(Number(x.qty)) || 1)) })).filter((x) => x.text);
+  if (!items.length && !specials.length) return [400, { error: "empty_order" }];
   const seq = await rd(["INCR", `orderseq:${user.phone}`]);
   const ref = `APP-${user.phone}-${seq}`;
-  const order = { id: seq, phone: user.phone, ref, created: new Date().toISOString(), items, note: String(body.note || "").slice(0, 300), status: "received" };
+  const order = { id: seq, phone: user.phone, ref, created: new Date().toISOString(), items, specials, note: String(body.note || "").slice(0, 300), status: "received" };
   await rd(["SET", `order:${user.phone}:${seq}`, JSON.stringify(order)]);
   await rd(["LPUSH", `orders:${user.phone}`, String(seq)]);
   await rd(["SADD", "orders:open", `${user.phone}:${seq}`]);
@@ -42,7 +44,7 @@ export async function handleList(user, deps = {}) {
     const l = live[o.odooId];
     let status = o.status;
     if (l) status = l.invoices.length ? "invoiced" : l.state === "sale" ? "confirmed" : l.state === "cancel" ? "cancelled" : "draft";
-    return { id: o.id, ref: o.ref, created: o.created, status, odooName: o.odooName || null, items: o.items.length, invoices: l ? l.invoices : [], lines: o.items.map((i) => ({ name: i.name, qty: i.qty })) };
+    return { id: o.id, ref: o.ref, created: o.created, status, odooName: o.odooName || null, items: o.items.length + (o.specials || []).length, invoices: l ? l.invoices : [], lines: [...o.items.map((i) => ({ name: i.name, qty: i.qty })), ...(o.specials || []).map((i) => ({ name: i.text, qty: i.qty, special: true }))] };
   }) }];
 }
 

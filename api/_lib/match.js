@@ -1,3 +1,5 @@
+import { ALIAS_GROUPS } from "./aliases.js";
+
 // Fuzzy matching of free-text order lines to catalog products (Arabic and English). No AI.
 
 export function normalize(s) {
@@ -15,6 +17,9 @@ export function normalize(s) {
     .replace(/\s+/g, " ")
     .trim();
 }
+
+// Very generic words carry little weight (a tube cap is not a tube).
+const GENERIC = new Set(["tube", "tubes", "انبوبه", "انبوب", "انابيب", "علبه", "كيس", "اكياس", "جهاز", "عدد", "قطعه"]);
 
 const tokens = (s) => normalize(s).split(" ").filter((t) => t.length > 0);
 
@@ -65,24 +70,49 @@ export function scoreLine(query, p) {
   const qt = q.split(" ").filter(Boolean);
   if (p.code && qt.includes(normalize(p.code))) return 1;
   // each query token finds its best matching product token
-  let sum = 0, weight = 0;
+  let sum = 0, weight = 0, matchedW = 0;
   for (const t of qt) {
-    const w = /^\d+$/.test(t) ? 0.5 : Math.min(1.5, 0.6 + t.length / 6);
+    const w = /^\d+$/.test(t) ? 0.5 : GENERIC.has(t) ? 0.3 : Math.min(1.5, 0.6 + t.length / 6);
     let best = 0;
     for (const pt of p.toks) best = Math.max(best, tokSim(t, pt));
     if (best < 0.6) best = 0;
+    if (best > 0) matchedW += w;
     sum += best * w;
     weight += w;
   }
   const tokScore = weight ? sum / weight : 0;
   // penalise products with many unmatched tokens a little so the closest name wins
   const lenPenalty = Math.min(0.1, Math.max(0, p.toks.length - qt.length) * 0.015);
-  return Math.max(0, 0.7 * tokScore + 0.3 * dice(q, p.norm) - lenPenalty);
+  const v = Math.max(0, 0.7 * tokScore + 0.3 * dice(q, p.norm) - lenPenalty);
+  // If the words that matter in the query are mostly missing from the product, it is not a match.
+  return weight && matchedW / weight < 0.55 ? Math.min(v, 0.35) : v;
+}
+
+// Alias expansion: if the query contains a known term, also try the equivalent terms of its group.
+const ALIASES = ALIAS_GROUPS.map((g) => g.map((t) => normalize(t)).filter(Boolean));
+export function expandQuery(query) {
+  const q = normalize(query);
+  const out = [q];
+  if (!q) return out;
+  const padded = ` ${q} `;
+  for (const group of ALIASES) {
+    for (const term of group) {
+      if (term.length < 2 || !padded.includes(` ${term} `)) continue;
+      for (const other of group) {
+        if (other === term) continue;
+        const v = padded.replace(` ${term} `, ` ${other} `).trim();
+        if (v && !out.includes(v)) out.push(v);
+      }
+      break;
+    }
+    if (out.length >= 14) break;
+  }
+  return out.slice(0, 14);
 }
 
 // Returns top candidates for one or more query variants (the best score per product wins).
 export function matchLine(queries, catalog, top = 3) {
-  const qs = (Array.isArray(queries) ? queries : [queries]).filter((q) => normalize(q));
+  const qs = (Array.isArray(queries) ? queries : [queries]).filter((q) => normalize(q)).flatMap((q) => expandQuery(q));
   const scored = [];
   for (const p of catalog) {
     let best = 0;
@@ -92,7 +122,7 @@ export function matchLine(queries, catalog, top = 3) {
   scored.sort((a, b) => b.score - a.score);
   // Drop weak tail: keep candidates that are reasonably close to the best one and not just noise.
   const best = scored.length ? scored[0].score : 0;
-  return scored.filter((c) => c.score >= Math.max(0.4, best - 0.3)).slice(0, top);
+  return scored.filter((c) => c.score >= Math.max(0.4, best - 0.25)).slice(0, top);
 }
 
 export const CONFIDENT = 0.62;
