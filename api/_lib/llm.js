@@ -33,7 +33,7 @@ function provider(env) {
 const SHEET_PROMPT = `You read a photo of a customer's order sheet for a medical laboratory supplier in Egypt.
 The sheet may be handwritten or printed, in Arabic, English or mixed.
 Return JSON only: {"lines":[{"text":"item name exactly as written","qty":number,"unit":"unit if written, else empty"}]}.
-Rules: one entry per ordered item. Do not translate. Do not guess missing words. If a quantity is not written, use 1.
+Rules: read EVERY line of the sheet from top to bottom, including short or messy lines, one entry per ordered item. Do not stop early and do not merge lines. Do not translate. Do not guess missing words. If a quantity is not written, use 1.
 Ignore headers, names, phone numbers, prices, dates and totals. Maximum 40 lines.`;
 
 export async function readSheet(base64, mime, env = process.env, fetchFn = fetch) {

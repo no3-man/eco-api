@@ -90,7 +90,9 @@ export function matchLine(queries, catalog, top = 3) {
     if (best > 0.2) scored.push({ id: p.id, name: p.name, code: p.code, score: Math.round(best * 100) / 100 });
   }
   scored.sort((a, b) => b.score - a.score);
-  return scored.slice(0, top);
+  // Drop weak tail: keep candidates that are reasonably close to the best one and not just noise.
+  const best = scored.length ? scored[0].score : 0;
+  return scored.filter((c) => c.score >= Math.max(0.4, best - 0.3)).slice(0, top);
 }
 
 export const CONFIDENT = 0.62;
