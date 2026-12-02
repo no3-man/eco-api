@@ -1,5 +1,11 @@
 // POST /api/admin  (header x-admin-secret)  { action: "get_promos"|"set_promos"|"list_users"|"set_status" }
 import { redis, isAdmin, readBody, publicUser } from "./_lib/core.js";
+import { client, odooEnv, jsonRpc, THRESHOLD } from "./_lib/odoo.js";
+
+function liveOdoo() {
+  const env = odooEnv();
+  return client((sv, m, a) => jsonRpc(env.url, sv, m, a), env);
+}
 
 const s = (v, n) => String(v ?? "").trim().slice(0, n);
 
@@ -19,7 +25,7 @@ export function sanitizePromos(input) {
   return { promos, orderNote: s(input.orderNote, 200) };
 }
 
-export async function handle(body, rd = redis) {
+export async function handle(body, rd = redis, odooFactory = liveOdoo) {
   switch (body.action) {
     case "get_promos": {
       const raw = await rd(["GET", "promos"]);
@@ -35,7 +41,7 @@ export async function handle(body, rd = redis) {
       const users = [];
       for (const p of phones) {
         const raw = await rd(["GET", `user:${p}`]);
-        if (raw) { const u = JSON.parse(raw); users.push({ ...publicUser(u), created: u.created }); }
+        if (raw) { const u = JSON.parse(raw); users.push({ ...publicUser(u), created: u.created, partnerId: u.partnerId || null }); }
       }
       users.sort((a, b) => String(b.created).localeCompare(String(a.created)));
       return [200, { users }];
@@ -49,6 +55,61 @@ export async function handle(body, rd = redis) {
       u.status = body.status;
       await rd(["SET", `user:${phone}`, JSON.stringify(u)]);
       return [200, { user: publicUser(u) }];
+    }
+    case "odoo_check": {
+      const o = odooFactory();
+      return [200, { uid: await o.getUid(), rights: await o.checkRights() }];
+    }
+    case "partner_candidates": {
+      const phone = s(body.phone, 20).replace(/\D/g, "");
+      const raw = await rd(["GET", `user:${phone}`]);
+      if (!raw) return [404, { error: "no_user" }];
+      const u = JSON.parse(raw);
+      return [200, { linked: u.partnerId || null, candidates: await odooFactory().findPartners(phone, u.lab) }];
+    }
+    case "link_partner": {
+      const phone = s(body.phone, 20).replace(/\D/g, "");
+      const raw = await rd(["GET", `user:${phone}`]);
+      if (!raw) return [404, { error: "no_user" }];
+      const u = JSON.parse(raw);
+      const pid = Number(body.partnerId);
+      if (!Number.isInteger(pid) || pid <= 0) return [400, { error: "bad_partner" }];
+      const found = await odooFactory().findPartners(phone, u.lab);
+      if (!found.some((c) => c.id === pid)) return [400, { error: "not_a_candidate" }];
+      u.partnerId = pid;
+      await rd(["SET", `user:${phone}`, JSON.stringify(u)]);
+      return [200, { linked: pid }];
+    }
+    case "create_partner": {
+      const phone = s(body.phone, 20).replace(/\D/g, "");
+      const raw = await rd(["GET", `user:${phone}`]);
+      if (!raw) return [404, { error: "no_user" }];
+      const u = JSON.parse(raw);
+      if (u.partnerId) return [409, { error: "already_linked", linked: u.partnerId }];
+      if (u.status !== "approved") return [400, { error: "not_approved" }];
+      const o = odooFactory();
+      const exact = (await o.findPartners(phone, u.lab)).filter((c) => c.phoneMatch);
+      if (exact.length && !body.force) return [409, { error: "phone_exists_in_odoo", candidates: exact }];
+      const made = await o.createPartner({ lab: u.lab, contact: u.name, phone });
+      u.partnerId = made.id;
+      await rd(["SET", `user:${phone}`, JSON.stringify(u)]);
+      return [200, { created: made }];
+    }
+    case "test_drafts": {
+      const phone = s(body.phone, 20).replace(/\D/g, "");
+      const raw = await rd(["GET", `user:${phone}`]);
+      if (!raw) return [404, { error: "no_user" }];
+      const u = JSON.parse(raw);
+      if (!/test/i.test(u.lab) || !u.partnerId) return [400, { error: "test_lab_only" }];
+      const o = odooFactory();
+      const sample = (await o.sampleProducts()).filter((p) => p.list_price > 0);
+      const cheap = sample.find((p) => p.list_price < 300) || sample[0];
+      if (!cheap) return [500, { error: "no_products" }];
+      const big = Math.ceil((THRESHOLD * 1.25) / cheap.list_price);
+      const note = `TEST - delete me. Lab: ${u.lab} / ${u.name} / +${phone}`;
+      const low = await o.createDraft({ partnerId: u.partnerId, ref: `APP-${phone}-T1`, note, items: [{ templateId: cheap.id, qty: 1 }] });
+      const high = await o.createDraft({ partnerId: u.partnerId, ref: `APP-${phone}-T2`, note, items: [{ templateId: cheap.id, qty: big }] });
+      return [200, { product: cheap.name, unit: cheap.list_price, low, high }];
     }
     default:
       return [400, { error: "bad_action" }];
