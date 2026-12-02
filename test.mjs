@@ -37,3 +37,11 @@ assert.equal(p.promos.length, 1); assert.equal(p.orderNote, "خصم 3%");
 assert.ok(core.isAdmin({ headers: { "x-admin-secret": "test-admin-secret-123" } }));
 assert.ok(!core.isAdmin({ headers: { "x-admin-secret": "nope" } }));
 console.log("ALL OK");
+{
+  const c = await import("./api/_lib/core.js");
+  assert.equal(c.normPhone("٠١٠١٢٣٤٥٦٧٨"), "201012345678");
+  assert.ok(c.validPin("٤٨٢٩١٣"));
+  const h = c.hashPin("٤٨٢٩١٣");
+  assert.ok(c.checkPin("482913", h.salt, h.hash));
+  console.log("DIGITS OK");
+}

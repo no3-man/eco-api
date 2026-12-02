@@ -21,21 +21,23 @@ export async function redis(cmd, conf = redisConf(), fetchFn = fetch) {
   return j.result;
 }
 
+export const latinDigits = (v) => String(v ?? "").replace(/[\u0660-\u0669]/g, (c) => String(c.charCodeAt(0) - 0x660)).replace(/[\u06F0-\u06F9]/g, (c) => String(c.charCodeAt(0) - 0x6f0));
+
 export const normPhone = (p) => {
-  let d = String(p || "").replace(/\D/g, "");
+  let d = latinDigits(p).replace(/\D/g, "");
   if (d.startsWith("00")) d = d.slice(2);
   if (d.startsWith("0")) d = "20" + d.slice(1);
   return d;
 };
 export const validPhone = (d) => /^\d{10,15}$/.test(d);
-export const validPin = (p) => /^\d{6}$/.test(String(p || ""));
+export const validPin = (p) => /^\d{6}$/.test(latinDigits(p).trim());
 
 export function hashPin(pin, salt = crypto.randomBytes(16).toString("hex")) {
-  const h = crypto.scryptSync(String(pin), salt, 32).toString("hex");
+  const h = crypto.scryptSync(latinDigits(pin).trim(), salt, 32).toString("hex");
   return { salt, hash: h };
 }
 export function checkPin(pin, salt, hash) {
-  const h = crypto.scryptSync(String(pin), salt, 32);
+  const h = crypto.scryptSync(latinDigits(pin).trim(), salt, 32);
   const b = Buffer.from(hash, "hex");
   return b.length === h.length && crypto.timingSafeEqual(h, b);
 }
