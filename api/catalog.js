@@ -1,6 +1,8 @@
 // Read-only public catalog for the Eco Pharma native app (separate from the live website project).
-// GET /api/catalog?offset=0&limit=100 -> { total, offset, limit, items: [{ id, name, code, price, category, image }] }
+// GET /api/catalog?offset=0&limit=100 -> { total, offset, limit, priced, items: [{ id, name, code, price, category, image }] }  (price only for approved customers)
 // No stock, no writes. Odoo credentials come from Vercel environment variables only.
+
+import { authedUser } from "./_lib/core.js";
 
 async function rpc(url, service, method, args) {
   const res = await fetch(`${url}/jsonrpc`, {
@@ -42,8 +44,13 @@ export default async function handler(req, res) {
     const url = (process.env.ODOO_URL || "").replace(/\/+$/, "");
     const env = { url, db: process.env.ODOO_DB, user: process.env.ODOO_USERNAME, key: process.env.ODOO_API_KEY };
     if (!url || !env.db || !env.user || !env.key) throw new Error("not_configured");
+    // Prices are only sent to approved customers. Guests get the catalog without prices.
+    let user = null;
+    try { user = await authedUser(req); } catch { user = null; }
     const body = await buildCatalogPage((s, m, a) => rpc(url, s, m, a), env, offset, limit);
-    res.setHeader("Cache-Control", "public, s-maxage=300, stale-while-revalidate=600");
+    if (!user) body.items = body.items.map((i) => ({ ...i, price: null }));
+    body.priced = !!user;
+    res.setHeader("Cache-Control", "private, no-store");
     res.status(200).json(body);
   } catch (e) {
     res.status(502).json({ error: "catalog_unavailable", reason: String((e && e.message) || "unknown").slice(0, 40) });
