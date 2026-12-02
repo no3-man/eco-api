@@ -1,0 +1,17 @@
+import fs from 'fs';
+import assert from 'assert';
+import {prepareCatalog} from './api/_lib/match.js';
+import {handle} from './api/scan.js';
+const cat=prepareCatalog(JSON.parse(fs.readFileSync('/tmp/cat.json','utf8')));
+let n=0; const rd=async(c)=>c[0]==='INCR'?++n:1;
+const user={phone:'0100'};
+let [c,o]=await handle({action:'lines',lines:['٥ x anti d biomed','zzzz']},user,{redis:rd,catalog:cat,alternatives:async t=>t.map(()=>['Amylase spectrum'])});
+assert.equal(c,200); assert.equal(o.lines[0].qty,5); assert.equal(o.lines[0].candidates[0].name,'Anti D [Biomed]'); assert(o.lines[0].confident);
+assert.equal(o.lines[1].candidates[0].name,'Amylase [spectrum]');
+[c,o]=await handle({action:'sheet',image:'abc'},user,{redis:rd,catalog:cat,readSheet:async()=>{throw new Error('ai_not_configured')}});
+assert.equal(c,502); assert.equal(o.error,'ai_not_configured');
+[c,o]=await handle({action:'sheet',image:'abc'},user,{redis:rd,catalog:cat,readSheet:async()=>[{text:'albumin spectrum',qty:2,unit:'box'}],alternatives:async()=>[]});
+assert.equal(o.lines[0].candidates[0].name,'Albumin 200T [Spectrum]');
+process.env.SCAN_DAILY_LIMIT='3';
+[c]=await handle({action:'lines',lines:['x']},user,{redis:rd,catalog:cat,alternatives:async()=>[]}); assert.equal(c,429);
+console.log('scan ok');
