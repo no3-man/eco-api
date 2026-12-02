@@ -8,8 +8,8 @@ async function rpc(url, service, method, args) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", method: "call", params: { service, method, args }, id: 1 }),
   });
-  const json = await res.json();
-  if (json.error) throw new Error("odoo_error");
+  const json = await res.json().catch(() => ({ error: 1 }));
+  if (json.error) throw new Error("odoo_error_" + service + "_" + method);
   return json.result;
 }
 
@@ -46,6 +46,6 @@ export default async function handler(req, res) {
     res.setHeader("Cache-Control", "public, s-maxage=300, stale-while-revalidate=600");
     res.status(200).json(body);
   } catch (e) {
-    res.status(502).json({ error: "catalog_unavailable" });
+    res.status(502).json({ error: "catalog_unavailable", reason: String((e && e.message) || "unknown").slice(0, 40) });
   }
 }
