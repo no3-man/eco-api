@@ -80,6 +80,7 @@ export async function handle(body, user, deps = {}) {
 
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
+  if (req.method === "GET") return res.status(200).json({ ai: !!process.env.GEMINI_API_KEY, provider: (process.env.LLM_PROVIDER || "gemini").toLowerCase() });
   if (req.method !== "POST") return res.status(405).json({ error: "method" });
   try {
     const user = await authedUser(req);
