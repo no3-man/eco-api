@@ -82,6 +82,40 @@ export function client(rpc, env) {
       }
       return { id, name: o.name, state: o.state, before, after: o.amount_untaxed, total: o.amount_total, discounted, salesperson: o.user_id && o.user_id[1] };
     },
+
+    // Read-only: live status of quotations by Odoo id: draft / confirmed / cancelled, plus invoices.
+    async orderStatuses(ids) {
+      if (!ids.length) return {};
+      const orders = await call("sale.order", "read", [ids], { fields: ["name", "state", "invoice_ids", "amount_total"] });
+      const invIds = [...new Set(orders.flatMap((o) => o.invoice_ids || []))];
+      const invs = invIds.length ? await call("account.move", "read", [invIds], { fields: ["name", "state", "amount_total", "payment_state", "move_type"] }) : [];
+      const invMap = new Map(invs.map((i) => [i.id, i]));
+      const out = {};
+      for (const o of orders) {
+        const inv = (o.invoice_ids || []).map((i) => invMap.get(i)).filter((i) => i && i.move_type === "out_invoice" && i.state === "posted");
+        out[o.id] = { name: o.name, state: o.state, total: o.amount_total, invoices: inv.map((i) => ({ name: i.name, total: i.amount_total, paid: i.payment_state === "paid" })) };
+      }
+      return out;
+    },
+    // Read-only reconciliation checks.
+    async reconcile(appOrders, now = new Date(), days = { noInvoice: 3, unpaid: 30 }) {
+      const iso = (d) => d.toISOString().slice(0, 19).replace("T", " ");
+      const ago = (n) => iso(new Date(now.getTime() - n * 86400000));
+      const names = await call("sale.order", "search_read", [[["name", "=like", "S%"]]], { fields: ["name"], order: "name desc", limit: 3000, context: { active_test: false } });
+      const nums = names.map((r) => Number(/^S(\d+)$/.exec(r.name)?.[1])).filter((n) => n > 0).sort((a, b) => a - b);
+      const have = new Set(nums);
+      const gaps = [];
+      if (nums.length) for (let n = nums[0]; n <= nums[nums.length - 1] && gaps.length < 100; n++) if (!have.has(n)) gaps.push("S" + String(n).padStart(5, "0"));
+      const refs = appOrders.map((o) => o.ref);
+      const found = refs.length ? await call("sale.order", "search_read", [[["client_order_ref", "in", refs]]], { fields: ["name", "state", "client_order_ref"] }) : [];
+      const byRef = new Map(found.map((r) => [r.client_order_ref, r]));
+      const appMissing = appOrders.filter((o) => o.odooId && !byRef.has(o.ref)).map((o) => ({ ref: o.ref, odooName: o.odooName }));
+      const appCancelled = found.filter((r) => r.state === "cancel").map((r) => ({ ref: r.client_order_ref, name: r.name }));
+      const cancelled = await call("sale.order", "search_read", [[["state", "=", "cancel"]]], { fields: ["name", "write_uid", "write_date"], order: "write_date desc", limit: 20 });
+      const noInvoice = await call("sale.order", "search_read", [[["state", "=", "sale"], ["invoice_status", "=", "to invoice"], ["date_order", "<", ago(days.noInvoice)]]], { fields: ["name", "date_order", "amount_total"], limit: 30 });
+      const unpaid = await call("account.move", "search_read", [[["move_type", "=", "out_invoice"], ["state", "=", "posted"], ["payment_state", "in", ["not_paid", "partial"]], ["invoice_date", "<", ago(days.unpaid).slice(0, 10)]]], { fields: ["name", "invoice_date", "amount_residual"], limit: 30 });
+      return { numberGaps: gaps, appMissing, appCancelled, recentCancelled: cancelled.map((c) => ({ name: c.name, by: c.write_uid && c.write_uid[1], at: c.write_date })), confirmedNotInvoiced: noInvoice, unpaidInvoices: unpaid };
+    },
     // Read-only: pick products with a price, for tests
     async sampleProducts() {
       return call("product.template", "search_read", [[["sale_ok", "=", true], ["website_published", "=", true], ["list_price", ">", 0]]], { fields: ["id", "name", "list_price"], limit: 20, order: "list_price asc" });

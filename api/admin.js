@@ -111,6 +111,59 @@ export async function handle(body, rd = redis, odooFactory = liveOdoo) {
       const high = await o.createDraft({ partnerId: u.partnerId, ref: `APP-${phone}-T2`, note, items: [{ templateId: cheap.id, qty: big }] });
       return [200, { product: cheap.name, unit: cheap.list_price, low, high }];
     }
+    case "list_orders": {
+      const keys = (await rd(["SMEMBERS", body.all ? "orders:all" : "orders:open"])) || [];
+      const orders = [];
+      for (const k of keys.slice(0, 200)) {
+        const raw = await rd(["GET", `order:${k.replace(":", ":")}`]);
+        if (!raw) continue;
+        const o = JSON.parse(raw);
+        const ur = await rd(["GET", `user:${o.phone}`]);
+        const u = ur ? JSON.parse(ur) : {};
+        orders.push({ id: o.id, phone: o.phone, lab: u.lab || "", partnerId: u.partnerId || null, ref: o.ref, created: o.created, status: o.status, odooName: o.odooName || null, note: o.note, lines: o.items.map((i) => ({ name: i.name, code: i.code, qty: i.qty })) });
+      }
+      orders.sort((a, b) => String(b.created).localeCompare(String(a.created)));
+      return [200, { orders }];
+    }
+    case "accept_order": {
+      const phone = s(body.phone, 20).replace(/\D/g, "");
+      const id = Number(body.id);
+      const raw = await rd(["GET", `order:${phone}:${id}`]);
+      if (!raw) return [404, { error: "no_order" }];
+      const o = JSON.parse(raw);
+      if (o.odooId) return [409, { error: "already_accepted", odooName: o.odooName }];
+      if (o.status !== "received") return [409, { error: "not_open" }];
+      const ur = await rd(["GET", `user:${phone}`]);
+      const u = ur ? JSON.parse(ur) : null;
+      if (!u || !u.partnerId) return [400, { error: "link_partner_first" }];
+      const note = `Lab: ${u.lab} / ${u.name} / +${phone}${o.note ? "\n" + o.note : ""}`;
+      const d = await odooFactory().createDraft({ partnerId: u.partnerId, ref: o.ref, note, items: o.items });
+      Object.assign(o, { status: "accepted", odooId: d.id, odooName: d.name, discounted: !!d.discounted, acceptedAt: new Date().toISOString() });
+      await rd(["SET", `order:${phone}:${id}`, JSON.stringify(o)]);
+      await rd(["SREM", "orders:open", `${phone}:${id}`]);
+      return [200, { odooName: d.name, discounted: !!d.discounted, before: d.before, after: d.after }];
+    }
+    case "decline_order": {
+      const phone = s(body.phone, 20).replace(/\D/g, "");
+      const id = Number(body.id);
+      const raw = await rd(["GET", `order:${phone}:${id}`]);
+      if (!raw) return [404, { error: "no_order" }];
+      const o = JSON.parse(raw);
+      if (o.status !== "received") return [409, { error: "not_open" }];
+      o.status = "declined";
+      await rd(["SET", `order:${phone}:${id}`, JSON.stringify(o)]);
+      await rd(["SREM", "orders:open", `${phone}:${id}`]);
+      return [200, { status: "declined" }];
+    }
+    case "reconcile": {
+      const keys = (await rd(["SMEMBERS", "orders:all"])) || [];
+      const appOrders = [];
+      for (const k of keys.slice(0, 500)) {
+        const raw = await rd(["GET", `order:${k}`]);
+        if (raw) { const o = JSON.parse(raw); appOrders.push({ ref: o.ref, odooId: o.odooId, odooName: o.odooName, status: o.status }); }
+      }
+      return [200, { appOrders: appOrders.length, ...(await odooFactory().reconcile(appOrders.filter((o) => o.odooId))) }];
+    }
     default:
       return [400, { error: "bad_action" }];
   }
