@@ -6,9 +6,13 @@ import { redis, authedUser, readBody } from "./_lib/core.js";
 import { cors } from "./_lib/cors.js";
 import { handleCreate } from "./order.js";
 import { getCatalog } from "./assistant.js";
+import { handle as adminHandle } from "./admin.js";
 
 const MAX_LINES = 25;
 const SUBMITS_PER_DAY = 3;
+// At the customer's confirm the order is saved ("received") and, if the customer is linked to an Odoo partner,
+// a DRAFT quotation is created right away (never confirmed; duplicate-safe via client_order_ref). If Odoo or the link is
+// missing, the order simply stays "received" in the staff queue.
 const TRAY_TTL = 60 * 60 * 24 * 30;
 const dayKey = () => new Date().toISOString().slice(0, 10);
 const qtyOf = (v) => Math.max(1, Math.min(9999, Math.round(Number(v)) || 1));
@@ -17,7 +21,7 @@ function envOdoo(env) {
   return { url: (env.ODOO_URL || "").replace(/\/+$/, ""), db: env.ODOO_DB, user: env.ODOO_USERNAME, key: env.ODOO_API_KEY };
 }
 
-export async function handle(body, user, { rd = redis, env = process.env, fetchFn = fetch, create = handleCreate } = {}) {
+export async function handle(body, user, { rd = redis, env = process.env, fetchFn = fetch, create = handleCreate, accept = adminHandle } = {}) {
   const key = `tray:${user.phone}`;
   const load = async () => { const raw = await rd(["GET", key]); return raw ? JSON.parse(raw) : []; };
   const view = (lines) => ({ lines: lines.map((l) => ({ id: l.id, name: l.name, code: l.code, qty: l.qty })) });
@@ -47,7 +51,14 @@ export async function handle(body, user, { rd = redis, env = process.env, fetchF
     const [code, out] = await create({ lines, note: String(body.note || "").slice(0, 300) + "\n[Website assistant]" }, user, { redis: rd });
     if (code !== 200) return [code, out];
     await rd(["DEL", key]);
-    return [200, { ok: true, ref: out.order.ref, status: out.order.status }];
+    let status = out.order.status;
+    if (user.partnerId) {
+      try {
+        const [ac] = await accept({ action: "accept_order", phone: user.phone, id: out.order.id }, rd);
+        if (ac === 200) status = "draft";
+      } catch { /* stays received for staff */ }
+    }
+    return [200, { ok: true, ref: out.order.ref, status }];
   }
   return [400, { error: "bad_action" }];
 }
