@@ -12,19 +12,19 @@
 
   var host = document.createElement("div");
   host.setAttribute("dir", "rtl");
-  host.style.cssText = "position:fixed;bottom:0;inset-inline-end:0;z-index:2147483000;font-family:'Segoe UI',Tahoma,Arial,sans-serif;";
+  host.style.cssText = "position:fixed;bottom:0;right:0;z-index:2147483000;font-family:'Segoe UI',Tahoma,Arial,sans-serif;";
   var root = host.attachShadow({ mode: "open" });
 
   root.innerHTML =
     '<style>' +
     '*{box-sizing:border-box;margin:0;padding:0;font-family:inherit}' +
-    '.bubble{position:fixed;bottom:18px;inset-inline-end:18px;width:58px;height:58px;border-radius:50%;border:none;cursor:pointer;' +
+    '.bubble{position:fixed;bottom:18px;right:18px;width:58px;height:58px;border-radius:50%;border:none;cursor:pointer;' +
     'background:linear-gradient(135deg,#0d5c3f,#128a5c);box-shadow:0 4px 14px rgba(0,0,0,.3);display:flex;align-items:center;justify-content:center;transition:transform .15s}' +
     '.bubble:hover{transform:scale(1.06)}' +
     '.bubble svg{width:28px;height:28px;fill:#fff}' +
     '.bubble .closeic{display:none}' +
     '.open .bubble .chatic{display:none}.open .bubble .closeic{display:block}' +
-    '.panel{position:fixed;bottom:86px;inset-inline-end:14px;width:min(380px,calc(100vw - 28px));height:min(560px,calc(100dvh - 120px));' +
+    '.panel{position:fixed;bottom:86px;right:14px;width:min(380px,calc(100vw - 28px));height:min(560px,calc(100dvh - 120px));' +
     'background:#eef3f0;border-radius:16px;box-shadow:0 8px 30px rgba(0,0,0,.28);display:none;flex-direction:column;overflow:hidden}' +
     '.open .panel{display:flex}' +
     'header{background:linear-gradient(135deg,#0d5c3f,#128a5c);color:#fff;padding:10px 12px;display:flex;align-items:center;gap:9px}' +
