@@ -225,8 +225,26 @@ export async function handle(body, { env, rd = null, fetchFn = fetch, ip = "anon
   }];
 }
 
+// Origins allowed to call the widget endpoint cross-origin (the site + our own preview host).
+const ALLOWED_ORIGINS = new Set([
+  "https://ecopharma.cc",
+  "https://www.ecopharma.cc",
+  "https://eco-api-nu.vercel.app",
+]);
+
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
+  const origin = String(req.headers.origin || "");
+  if (ALLOWED_ORIGINS.has(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+  }
+  if (req.method === "OPTIONS") {
+    res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    res.setHeader("Access-Control-Max-Age", "86400");
+    return res.status(204).end();
+  }
   if (req.method !== "POST") return res.status(405).json({ error: "method" });
   try {
     let raw = "";
