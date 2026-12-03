@@ -60,7 +60,7 @@ async function fetchCatalog(env, fetchFn) {
   }
 }
 
-async function getCatalog(env, rd, fetchFn) {
+export async function getCatalog(env, rd, fetchFn) {
   if (rd) {
     try {
       const cached = await rd(["GET", "assistant:catalog:v1"]);
@@ -241,7 +241,7 @@ export default async function handler(req, res) {
   }
   if (req.method === "OPTIONS") {
     res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
     res.setHeader("Access-Control-Max-Age", "86400");
     return res.status(204).end();
   }
