@@ -70,20 +70,25 @@ export function scoreLine(query, p) {
   const qt = q.split(" ").filter(Boolean);
   if (p.code && qt.includes(normalize(p.code))) return 1;
   // each query token finds its best matching product token
-  let sum = 0, weight = 0, matchedW = 0;
+  let sum = 0, weight = 0, matchedW = 0, leadHit = false;
   for (const t of qt) {
     const w = /^\d+$/.test(t) ? 0.5 : GENERIC.has(t) ? 0.3 : Math.min(1.5, 0.6 + t.length / 6);
-    let best = 0;
-    for (const pt of p.toks) best = Math.max(best, tokSim(t, pt));
-    if (best < 0.6) best = 0;
+    let best = 0, atLead = false;
+    for (let i = 0; i < p.toks.length; i++) {
+      const s = tokSim(t, p.toks[i]);
+      if (s > best) { best = s; atLead = i === 0; }
+    }
+    if (best < 0.6) { best = 0; atLead = false; }
     if (best > 0) matchedW += w;
+    if (atLead) leadHit = true;
     sum += best * w;
     weight += w;
   }
   const tokScore = weight ? sum / weight : 0;
   // penalise products with many unmatched tokens a little so the closest name wins
   const lenPenalty = Math.min(0.1, Math.max(0, p.toks.length - qt.length) * 0.015);
-  const v = Math.max(0, 0.7 * tokScore + 0.3 * dice(q, p.norm) - lenPenalty);
+  // A query word matching the start of the product name is a stronger signal than one buried later.
+  const v = Math.max(0, 0.7 * tokScore + 0.3 * dice(q, p.norm) - lenPenalty + (leadHit ? 0.04 : 0));
   // If the words that matter in the query are mostly missing from the product, it is not a match.
   return weight && matchedW / weight < 0.55 ? Math.min(v, 0.35) : v;
 }

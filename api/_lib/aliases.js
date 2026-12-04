@@ -52,6 +52,7 @@ export const ALIAS_GROUPS = [
 [
 "bilirubin",
 "billirubin",
+"bili",
 "بيليروبين",
 "بيلروبين",
 "بيليربين"
