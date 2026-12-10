@@ -41,6 +41,51 @@ async function odooAuthenticate(login, password, fetchFn = fetch, env = process.
   return { uid: r.uid, partnerId: r.partner_id || null, name: r.name || r.partner_display_name || "" };
 }
 
+// Local Egyptian form of a normalised phone ("201159843311" -> "01159843311").
+function localLogin(phone) {
+  const d = latinDigits(phone).replace(/\D/g, "");
+  if (d.startsWith("20")) return "0" + d.slice(2);
+  return d.startsWith("0") ? d : "0" + d;
+}
+
+// Same as odooAuthenticate but keeps the session cookie, which /my/security needs.
+async function odooSession(login, password, fetchFn = fetch, env = process.env) {
+  const { url, db } = odooBase(env);
+  const res = await fetchFn(`${url}/web/session/authenticate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", method: "call", params: { db, login, password } }),
+  });
+  const json = await res.json().catch(() => ({}));
+  const r = json && json.result;
+  if (!r || !r.uid) return null;
+  const raw = res.headers.get("set-cookie") || "";
+  const m = /session_id=[^;]+/.exec(raw);
+  return { uid: r.uid, cookie: m ? m[0] : "" };
+}
+
+// Changes the customer's password through the same form the website uses
+// (/my/security). A portal user is not allowed to write res.users directly:
+// Odoo answers "You are not allowed to modify 'User' (res.users) records".
+// Success is confirmed by logging in again with the new password.
+async function odooChangePassword(login, oldPassword, newPassword, fetchFn = fetch, env = process.env) {
+  const { url } = odooBase(env);
+  const sess = await odooSession(login, oldPassword, fetchFn, env);
+  if (!sess) return { error: "wrong_old_password" };
+  const page = await fetchFn(`${url}/my/security`, { headers: { Cookie: sess.cookie } });
+  const html = await page.text();
+  const m = /name="csrf_token"\s+value="([^"]+)"/.exec(html);
+  if (!m) return { error: "password_change_failed" };
+  const form = new URLSearchParams({ csrf_token: m[1], op: "password", old: oldPassword, new1: newPassword, new2: newPassword });
+  await fetchFn(`${url}/my/security`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Cookie: sess.cookie },
+    body: form.toString(),
+  });
+  const check = await odooSession(login, newPassword, fetchFn, env);
+  return check ? { ok: true } : { error: "password_change_failed" };
+}
+
 export async function handle(body, req, rd = redis) {
   const action = body.action;
   if (action === "me") {
@@ -49,6 +94,24 @@ export async function handle(body, req, rd = redis) {
     const raw = await rd(["GET", `user:${phone}`]);
     if (!raw) return [401, { error: "not_signed_in" }];
     return [200, { user: publicUser(JSON.parse(raw)) }];
+  }
+  if (action === "change_password") {
+    const tokenPhone = readToken(bearer(req));
+    if (!tokenPhone) return [401, { error: "not_signed_in" }];
+    const oldPassword = String(body.old_password ?? "").trim();
+    const newPassword = String(body.new_password ?? "").trim();
+    if (!oldPassword) return [400, { error: "bad_old_password" }];
+    if (newPassword.length < 6 || newPassword.length > 64) return [400, { error: "weak_password" }];
+    if (newPassword === oldPassword) return [400, { error: "same_password" }];
+    let out;
+    try {
+      out = await odooChangePassword(localLogin(tokenPhone), oldPassword, newPassword);
+    } catch {
+      return [503, { error: "server_error" }];
+    }
+    if (out.error === "wrong_old_password") return [401, { error: "wrong_old_password" }];
+    if (out.error) return [400, { error: out.error }];
+    return [200, { ok: true }];
   }
   const phone = normPhone(body.phone);
   if (!validPhone(phone)) return [400, { error: "bad_phone" }];
