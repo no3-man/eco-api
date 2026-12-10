@@ -4,8 +4,8 @@
 // is uploaded to the public repo (no3-man/Eco-Pharma-App), so older installs update.
 // code 0 = nothing newer published yet, so no customer is prompted.
 const LATEST = {
-  version: "1.5.0",
-  code: 6,
+  version: "1.0.0",
+  code: 1,
   url: "https://github.com/no3-man/Eco-Pharma-App/releases/latest/download/EcoPharma.apk",
 };
 
