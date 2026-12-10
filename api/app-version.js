@@ -5,7 +5,7 @@
 // code 0 = nothing newer published yet, so no customer is prompted.
 const LATEST = {
   version: "1.0.0",
-  code: 1,
+  code: 7,
   url: "https://github.com/no3-man/Eco-Pharma-App/releases/latest/download/EcoPharma.apk",
 };
 
